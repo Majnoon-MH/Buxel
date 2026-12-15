@@ -1,0 +1,92 @@
+name: Build Buxel
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android project files
+        run: flutter create --project-name buxel --org com.buxel --platforms=android .
+
+      - name: Set app label
+        run: python tool/patch_platforms.py
+
+      - name: Resolve packages
+        run: flutter pub get
+
+      - name: Verify budget logic
+        run: flutter test test/buxel_logic_test.dart
+
+      - name: Generate launcher icons
+        run: dart run flutter_launcher_icons
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Publish APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Buxel-Android-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+  windows:
+    name: Windows EXE package
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Windows project files
+        run: flutter create --project-name buxel --org com.buxel --platforms=windows .
+
+      - name: Apply Buxel icon and metadata
+        shell: pwsh
+        run: |
+          Copy-Item 'assets/branding/Buxel_Icon_02_Wallet.ico' 'windows/runner/resources/app_icon.ico' -Force
+
+      - name: Resolve packages
+        run: flutter pub get
+
+      - name: Build release app
+        run: flutter build windows --release
+
+      - name: Package Windows runtime
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path 'build/windows' -Filter 'buxel.exe' -Recurse -File | Select-Object -First 1
+          if (-not $exe) { throw 'Buxel executable not found.' }
+          $releaseDir = $exe.Directory.FullName
+          Rename-Item -Path $exe.FullName -NewName 'Buxel.exe' -Force
+          New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
+          Compress-Archive -Path (Join-Path $releaseDir '*') -DestinationPath 'dist/Buxel-Windows-x64.zip' -CompressionLevel Optimal
+
+      - name: Publish Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Buxel-Windows-x64
+          path: dist/Buxel-Windows-x64.zip
+          if-no-files-found: error
